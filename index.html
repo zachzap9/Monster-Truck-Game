@@ -127,11 +127,13 @@ h1,h2,.bungee{font-family:Bungee,Impact,sans-serif;font-weight:400;letter-spacin
       <div class="row"><button class="btnRed" id="lgCreate" style="font-family:Bungee,Impact,sans-serif;font-size:18px">Let's go!</button><button id="lgCancel">Cancel</button></div>
     </div>
     <p id="lgCloud">Each player keeps their own trucks, tracks and best times.</p>
+    <div class="row" style="justify-content:center"><button id="bkSave">Back up players</button><button id="bkLoad">Restore from backup</button><input type="file" id="bkFile" accept=".json,application/json" class="hide"></div>
+    <p id="bkMsg" style="margin:0;font-size:14px;text-align:center;min-height:20px" role="status"></p>
   </div>
 </section>
 
 <section id="home" class="screen hide">
-  <div id="homeFig"><canvas id="homeCv"></canvas><h2>Build it. Paint it. Smash it!</h2><span id="ver">v1.7.0</span></div>
+  <div id="homeFig"><canvas id="homeCv"></canvas><h2>Build it. Paint it. Smash it!</h2><span id="ver">v1.8.0</span></div>
   <div id="homeBtns">
     <button data-go="garage">Garage<small>Build and paint a truck</small></button>
     <button data-go="tracks">Track Builder<small>Snap ramps and jumps together</small></button>
@@ -937,6 +939,37 @@ $('#lgList').onclick=e=>{
   PL.profiles=PL.profiles.filter(x=>x.id!==pid);delete PL.states[pid];PL.deleted=[...new Set([...(PL.deleted||[]),pid])];if(PL.active===pid)PL.active=null;PL.pupd=Date.now();saveP();cloudProfiles();cloudDelete(pid);renderLogin();updWho();sfx('crush');return}
  const b=e.target.closest('[data-pid]');if(b)choosePlayer(b.dataset.pid)};
 $('#who').onclick=()=>go('login');
+
+/* ---------------- backup & restore ---------------- */
+const bkMsg=t=>{$('#bkMsg').textContent=t};
+const two=n=>String(n).padStart(2,'0');
+$('#bkSave').onclick=async()=>{
+ if(!PL.profiles.length){bkMsg('Make a player first, then back up.');return}
+ const data=JSON.stringify({kind:'monster-truck-maker-backup',v:1,saved:new Date().toISOString(),profiles:PL.profiles.map(({id,name,color})=>({id,name,color})),states:PL.states});
+ const d=new Date(),name=`monster-truck-backup-${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}.json`;
+ if(window.claude&&typeof claude.use==='function'){let dl=null;try{dl=await Promise.race([claude.use('downloads'),new Promise(r=>setTimeout(()=>r(null),3000))])}catch(e){}
+  if(dl){try{await dl.save({filename:name,data});bkMsg('Backup saved: '+name)}catch(e){bkMsg('Backup was not saved.')}return}}
+ const blob=new Blob([data],{type:'application/json'});
+ try{const f=new File([blob],name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})&&matchMedia('(pointer:coarse)').matches){await navigator.share({files:[f],title:'Monster Truck Maker backup'});bkMsg('Backup ready. Save it somewhere safe, like Files or Google Drive.');return}}
+ catch(e){if(e&&e.name==='AbortError'){bkMsg('Backup cancelled.');return}}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000);bkMsg('Backup saved to your Downloads: '+name)};
+let bkPending=null;
+$('#bkLoad').onclick=()=>{if(bkPending){doRestore(bkPending);return}$('#bkFile').value='';$('#bkFile').click()};
+$('#bkFile').onchange=async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;let b=null;try{b=JSON.parse(await f.text())}catch(err){}
+ if(!b||b.kind!=='monster-truck-maker-backup'||!Array.isArray(b.profiles)||!b.states){bkMsg('That file is not a Monster Truck Maker backup.');return}
+ const ok=b.profiles.filter(x=>x&&typeof x.id==='string'&&validState(b.states[x.id]));if(!ok.length){bkMsg('That backup has no players in it.');return}
+ bkPending={profiles:ok,states:b.states};$('#bkLoad').textContent='Yes, restore';$('#bkLoad').classList.add('btnRed');
+ bkMsg(`This backup has ${ok.length} player${ok.length>1?'s':''}: ${ok.map(x=>String(x.name||'Player').slice(0,14)).join(', ')}. Players with the same name here will be replaced. Tap "Yes, restore" to load it.`);
+ setTimeout(()=>{if(bkPending){bkPending=null;$('#bkLoad').textContent='Restore from backup';$('#bkLoad').classList.remove('btnRed')}},15000)};
+async function doRestore(b){bkPending=null;$('#bkLoad').textContent='Restore from backup';$('#bkLoad').classList.remove('btnRed');
+ const now=Date.now(),del=new Set(PL.deleted||[]);
+ for(const pr of b.profiles){const p0={id:pr.id,name:String(pr.name||'Player').slice(0,14),color:/^#[0-9a-f]{6}$/i.test(pr.color||'')?pr.color:'#2563eb'};
+  let i=PL.profiles.findIndex(x=>x.id===p0.id);if(i<0)i=PL.profiles.findIndex(x=>x.name.toLowerCase()===p0.name.toLowerCase());
+  const st=clone(b.states[pr.id]);st.upd=now;
+  if(i>=0){const id=PL.profiles[i].id;PL.profiles[i]={...PL.profiles[i],name:p0.name,color:p0.color};PL.states[id]=st;if(PL.active===id)loadState(st)}
+  else{PL.profiles.push(p0);PL.states[p0.id]=st;del.delete(p0.id)}}
+ PL.deleted=[...del];PL.pupd=now;saveP();renderLogin();updWho();bkMsg(`Restored ${b.profiles.length} player${b.profiles.length>1?'s':''}.`);sfx('finish');
+ if(CL&&CL.ready){await cloudProfiles();for(const pr of PL.profiles)await cloudPushPlayer(pr.id)}}
 
 /* ---------------- account sync (private to the signed-in Claude user) ---------------- */
 var CL={base:null,db:null,ready:0,busy:0,pend:0,tm:0};
